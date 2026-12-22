@@ -3,80 +3,32 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>AR 3D Cube — Hand Physics</title>
+    <title>AR 3D Cube</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            background-color: #000;
-            overflow: hidden;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-            width: 100vw;
-            font-family: sans-serif;
-        }
+        body { background: #000; overflow: hidden; height: 100vh; width: 100vw; font-family: sans-serif; }
         video { display: none; }
-        /* Контейнер для видео и 3D-слоя поверх него */
-        #container {
-            position: relative;
-            width: 100%;
-            height: 100%;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        #output_canvas {
-            width: 100%;
-            height: 100%;
-            object-fit: contain;
-        }
-        #three_canvas {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            pointer-events: none;
-        }
+        #output_canvas, #three_canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+        #output_canvas { object-fit: contain; }
+        #three_canvas { pointer-events: none; }
         #status {
-            position: absolute;
-            top: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: rgba(0, 0, 0, 0.75);
-            color: #fff;
-            padding: 10px 18px;
-            border-radius: 20px;
-            font-size: 14px;
-            z-index: 20;
-            text-align: center;
-            max-width: 90%;
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.75); color: #fff; padding: 10px 18px;
+            border-radius: 20px; font-size: 14px; z-index: 20; text-align: center;
         }
         #hint {
-            position: absolute;
-            bottom: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: rgba(0, 0, 0, 0.6);
-            color: #fff;
-            padding: 8px 16px;
-            border-radius: 16px;
-            font-size: 13px;
-            z-index: 20;
-            pointer-events: none;
-            white-space: nowrap;
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.6); color: #fff; padding: 8px 16px;
+            border-radius: 16px; font-size: 13px; z-index: 20; pointer-events: none; white-space: nowrap;
         }
     </style>
 </head>
 <body>
-    <div id="status">Загрузка 3D-движка и нейросети...</div>
-    <div id="hint">👌 Соедини большой и указательный пальцы, чтобы взять куб</div>
-    <div id="container">
-        <video id="input_video" playsinline></video>
-        <canvas id="output_canvas"></canvas>
-        <canvas id="three_canvas"></canvas>
-    </div>
+    <div id="status">Загрузка...</div>
+    <div id="hint">👌 Сделай щипок пальцами, чтобы взять куб</div>
+    <video id="input_video" playsinline></video>
+    <canvas id="output_canvas"></canvas>
+    <canvas id="three_canvas"></canvas>
 
     <script>
         const statusText = document.getElementById('status');
@@ -87,159 +39,155 @@
                 s.src = url;
                 s.crossOrigin = 'anonymous';
                 s.onload = resolve;
-                s.onerror = () => reject(new Error('Не удалось загрузить: ' + url));
+                s.onerror = () => reject(new Error('Ошибка загрузки: ' + url));
                 document.head.appendChild(s);
             });
         }
 
-        async function initApp() {
+        async function start() {
             try {
-                const tgUrl = 'https://' + 'telegram.org/js/telegram-web-app.js';
-                const cdnBase = 'https://' + 'cdn.jsdelivr.net/npm/@mediapipe/';
-                const threeUrl = 'https://' + 'https://cloudflare.com';
+                const cdn = 'https://' + 'cdn.jsdelivr.net/npm/';
+                await loadScript('https://' + 'telegram.org/js/telegram-web-app.js');
+                await loadScript(cdn + 'three@0.158.0/build/three.min.js');
+                await loadScript(cdn + '@mediapipe/camera_utils/camera_utils.js');
+                await loadScript(cdn + '@mediapipe/drawing_utils/drawing_utils.js');
+                await loadScript(cdn + '@mediapipe/hands/hands.js');
 
-                await loadScript(tgUrl);
-                await loadScript(threeUrl);
-                await loadScript(cdnBase + 'camera_utils/camera_utils.js');
-                await loadScript(cdnBase + 'drawing_utils/drawing_utils.js');
-                await loadScript(cdnBase + 'hands/hands.js');
+                if (window.Telegram && window.Telegram.WebApp) window.Telegram.WebApp.expand();
 
-                if (window.Telegram && window.Telegram.WebApp) {
-                    window.Telegram.WebApp.expand();
-                }
-
-                const videoElement = document.getElementById('input_video');
-                const canvasElement = document.getElementById('output_canvas');
-                const canvasCtx = canvasElement.getContext('2d');
+                const video = document.getElementById('input_video');
+                const canvas = document.getElementById('output_canvas');
+                const ctx = canvas.getContext('2d');
                 const threeCanvas = document.getElementById('three_canvas');
 
-                // --- НАСТРОЙКА 3D-СЦЕНЫ (THREE.JS) ---
                 const scene = new THREE.Scene();
-                const camera3D = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
-                camera3D.position.z = 10;
+                const cam3D = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+                cam3D.position.z = 10;
 
                 const renderer = new THREE.WebGLRenderer({ canvas: threeCanvas, alpha: true, antialias: true });
                 renderer.setSize(window.innerWidth, window.innerHeight);
-                renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
-                // Освещение для объёма граней
-                const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
-                scene.add(ambientLight);
-                const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
-                dirLight.position.set(5, 10, 7);
-                scene.add(dirLight);
+                scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+                const light = new THREE.DirectionalLight(0xffffff, 0.9);
+                light.position.set(5, 10, 7);
+                scene.add(light);
 
-                // Создаём 3D-куб с неоновой обводкой рёбер
-                const cubeSize = 1.3;
-                const geometry = new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize);
-                const material = new THREE.MeshStandardMaterial({
-                    color: 0x00aaff,
-                    roughness: 0.25,
-                    metalness: 0.1,
-                    transparent: true,
-                    opacity: 0.88
-                });
-                const cube = new THREE.Mesh(geometry, material);
-
-                // Белые рёбра кубика
-                const edges = new THREE.EdgesGeometry(geometry);
-                const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xffffff, linewidth: 2 }));
-                cube.add(line);
+                const size = 1.3;
+                const geo = new THREE.BoxGeometry(size, size, size);
+                const mat = new THREE.MeshStandardMaterial({ color: 0x00aaff, transparent: true, opacity: 0.85 });
+                const cube = new THREE.Mesh(geo, mat);
+                cube.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0xffffff })));
                 scene.add(cube);
 
-                // --- ФИЗИЧЕСКИЕ ПАРАМЕТРЫ КУБА ---
-                const phys = {
-                    x: 0,
-                    y: 2,
-                    vx: 0,
-                    vy: 0,
-                    rx: 0.02,
-                    ry: 0.03,
-                    gravity: -0.015,
-                    bounce: 0.72,      // Упругость отскока
-                    friction: 0.985,   // Сопротивление воздуха
-                    grabbed: false,
-                    prevGrabX: 0,
-                    prevGrabY: 0
-                };
+                const p = { x: 0, y: 2, vx: 0, vy: 0, rx: 0.02, ry: 0.03, g: -0.015, bounce: 0.72, grab: false };
+                let pinch = null, palm = null;
 
-                // Перевод координат экрана (0..1) в 3D-координаты сцены
-                function screenToWorld(normX, normY) {
-                    const vFOV = THREE.MathUtils.degToRad(camera3D.fov);
-                    const height = 2 * Math.tan(vFOV / 2) * camera3D.position.z;
-                    const width = height * camera3D.aspect;
-                    return {
-                        x: (normX - 0.5) * width,
-                        y: -(normY - 0.5) * height,
-                        maxX: width / 2 - cubeSize * 0.65,
-                        maxY: height / 2 - cubeSize * 0.65
-                    };
+                function toWorld(nx, ny) {
+                    const h = 2 * Math.tan(THREE.MathUtils.degToRad(cam3D.fov) / 2) * cam3D.position.z;
+                    const w = h * cam3D.aspect;
+                    return { x: (nx - 0.5) * w, y: -(ny - 0.5) * h, mx: w / 2 - size * 0.65, my: h / 2 - size * 0.65 };
                 }
 
                 window.addEventListener('resize', () => {
-                    camera3D.aspect = window.innerWidth / window.innerHeight;
-                    camera3D.updateProjectionMatrix();
+                    cam3D.aspect = window.innerWidth / window.innerHeight;
+                    cam3D.updateProjectionMatrix();
                     renderer.setSize(window.innerWidth, window.innerHeight);
                 });
 
-                // --- ОБРАБОТКА РУК И ВЗАИМОДЕЙСТВИЕ С КУБОМ ---
-                let handPinch = null; // Координаты щипка {x, y, isPinching}
-                let palmPos = null;   // Центр ладони для пинков
-
-                function onResults(results) {
-                    if (statusText.style.display !== 'none') {
-                        statusText.style.display = 'none';
+                function onResults(res) {
+                    statusText.style.display = 'none';
+                    if (canvas.width !== res.image.width) {
+                        canvas.width = res.image.width;
+                        canvas.height = res.image.height;
                     }
+                    ctx.save();
+                    ctx.translate(canvas.width, 0);
+                    ctx.scale(-1, 1);
+                    ctx.drawImage(res.image, 0, 0, canvas.width, canvas.height);
 
-                    if (canvasElement.width !== results.image.width || canvasElement.height !== results.image.height) {
-                        canvasElement.width = results.image.width;
-                        canvasElement.height = results.image.height;
-                    }
+                    pinch = null;
+                    palm = null;
 
-                    canvasCtx.save();
-                    canvasCtx.translate(canvasElement.width, 0);
-                    canvasCtx.scale(-1, 1);
-                    canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+                    if (res.multiHandLandmarks) {
+                        for (const lm of res.multiHandLandmarks) {
+                            drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#FFFFFF', lineWidth: 3 });
+                            drawLandmarks(ctx, lm, { color: '#FFFFFF', fillColor: '#FFFFFF', lineWidth: 1, radius: 3 });
 
-                    handPinch = null;
-                    palmPos = null;
-
-                    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-                        for (const landmarks of results.multiHandLandmarks) {
-                            // Рисуем белые косточки и суставы
-                            drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {
-                                color: '#FFFFFF',
-                                lineWidth: 3
-                            });
-                            drawLandmarks(canvasCtx, landmarks, {
-                                color: '#FFFFFF',
-                                fillColor: '#FFFFFF',
-                                lineWidth: 1,
-                                radius: 3
-                            });
-
-                            // Точка 4 — кончик большого пальца, точка 8 — кончик указательного
-                            const thumb = landmarks[4];
-                            const index = landmarks[8];
-                            const palm = landmarks[9];
-
-                            // Зеркалируем X, так как камера отражена
-                            const tx = 1 - thumb.x;
-                            const ty = thumb.y;
-                            const ix = 1 - index.x;
-                            const iy = index.y;
-
-                            // Расстояние между большим и указательным пальцами
-                            const dist = Math.hypot(tx - ix, ty - iy);
-                            const midX = (tx + ix) / 2;
-                            const midY = (ty + iy) / 2;
-
-                            // Если пальцы сведены (щипок)
-                            if (dist < 0.065) {
-                                handPinch = { x: midX, y: midY, active: true };
+                            const tx = 1 - lm[4].x, ty = lm[4].y;
+                            const ix = 1 - lm[8].x, iy = lm[8].y;
+                            if (Math.hypot(tx - ix, ty - iy) < 0.07) {
+                                pinch = { x: (tx + ix) / 2, y: (ty + iy) / 2 };
                             } else {
-                                palmPos = { x: 1 - palm.x, y: palm.y };
+                                palm = { x: 1 - lm[9].x, y: lm[9].y };
                             }
                         }
                     }
-                    canvasCtx.restore();
+                    ctx.restore();
+                }
+
+                function loop() {
+                    requestAnimationFrame(loop);
+                    const b = toWorld(0.5, 0.5);
+
+                    if (pinch) {
+                        const t = toWorld(pinch.x, pinch.y);
+                        if (p.grab || Math.hypot(t.x - p.x, t.y - p.y) < size * 1.5) {
+                            p.grab = true;
+                            mat.color.setHex(0x00ff88);
+                            p.vx = (t.x - p.x) * 0.45;
+                            p.vy = (t.y - p.y) * 0.45;
+                            p.x = t.x;
+                            p.y = t.y;
+                            p.ry = p.vx * 0.35;
+                            p.rx = -p.vy * 0.35;
+                        }
+                    } else {
+                        if (p.grab) { p.grab = false; mat.color.setHex(0x00aaff); }
+                        if (palm) {
+                            const pw = toWorld(palm.x, palm.y);
+                            const dx = p.x - pw.x, dy = p.y - pw.y, d = Math.hypot(dx, dy);
+                            if (d < size * 1.1 && d > 0.01) {
+                                p.vx += (dx / d) * 0.06;
+                                p.vy += (dy / d) * 0.06 + 0.04;
+                            }
+                        }
+                        p.vy += p.g;
+                        p.vx *= 0.985;
+                        p.vy *= 0.985;
+                        p.x += p.vx;
+                        p.y += p.vy;
+
+                        if (p.y < -b.my) { p.y = -b.my; p.vy = -p.vy * p.bounce; p.vx *= 0.9; p.ry = p.vx * 0.2; }
+                        if (p.y > b.my) { p.y = b.my; p.vy = -p.vy * p.bounce; }
+                        if (p.x < -b.mx) { p.x = -b.mx; p.vx = -p.vx * p.bounce; }
+                        if (p.x > b.mx) { p.x = b.mx; p.vx = -p.vx * p.bounce; }
+                    }
+
+                    cube.position.set(p.x, p.y, 0);
+                    cube.rotation.x += p.rx;
+                    cube.rotation.y += p.ry;
+                    p.rx *= 0.97;
+                    p.ry *= 0.97;
+                    if (Math.abs(p.ry) < 0.005) p.ry = 0.005;
+
+                    renderer.render(scene, cam3D);
+                }
+                loop();
+
+                const hands = new Hands({ locateFile: (f) => cdn + '@mediapipe/hands/' + f });
+                hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+                hands.onResults(onResults);
+
+                const camera = new Camera(video, {
+                    onFrame: async () => { await hands.send({ image: video }); },
+                    facingMode: 'user', width: 640, height: 480
+                });
+                await camera.start();
+            } catch (e) {
+                statusText.innerText = 'Ошибка: ' + e.message;
+            }
+        }
+        start();
+    </script>
+</body>
+</html>
