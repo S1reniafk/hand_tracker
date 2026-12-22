@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Hand Tracking — White Bones</title>
+    <!-- Подключаем SDK Telegram Mini Apps -->
+    <script src="https://telegram.org"></script>
+    <!-- Подключаем MediaPipe Hands для распознавания рук в браузере -->
+    <script src="https://jsdelivr.net" crossorigin="anonymous"></script>
+    <script src="https://jsdelivr.net" crossorigin="anonymous"></script>
+    <script src="https://jsdelivr.net" crossorigin="anonymous"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background-color: #000;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: sans-serif;
+        }
+        /* Скрываем исходное видео, показываем только холст с отрисовкой */
+        video { display: none; }
+        canvas {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        #status {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.6);
+            color: #fff;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 14px;
+            z-index: 10;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="status">Загрузка камеры и нейросети...</div>
+    <video id="input_video" playsinline></video>
+    <canvas id="output_canvas"></canvas>
+
+    <script>
+        // Разворачиваем мини-приложение на весь экран в Telegram
+        const tg = window.Telegram.WebApp;
+        tg.expand();
+
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusText = document.getElementById('status');
+
+        function onResults(results) {
+            statusText.style.display = 'none';
+
+            // Подгоняем размер холста под разрешение видеопотока
+            canvasElement.width = results.image.width;
+            canvasElement.height = results.image.height;
+
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            // Зеркально отражаем картинку для фронтальной камеры
+            canvasCtx.translate(canvasElement.width, 0);
+            canvasCtx.scale(-1, 1);
+
+            // Рисуем кадр с камеры
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            // Если в кадре есть руки — рисуем белые косточки и суставы
+            if (results.multiHandLandmarks) {
+                for (const landmarks of results.multiHandLandmarks) {
+                    // Белые косточки (соединения)
+                    drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {
+                        color: '#FFFFFF',
+                        lineWidth: 4
+                    });
+                    // Белые суставы (точки)
+                    drawLandmarks(canvasCtx, landmarks, {
+                        color: '#FFFFFF',
+                        fillColor: '#FFFFFF',
+                        lineWidth: 1,
+                        radius: 4
+                    });
+                }
+            }
+            canvasCtx.restore();
+        }
+
+        // Настраиваем нейросеть MediaPipe Hands
+        const hands = new Hands({
+            locateFile: (file) => `https://jsdelivr.net{file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+        hands.onResults(onResults);
+
+        // Запускаем фронтальную камеру (facingMode: 'user')
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({ image: videoElement });
+            },
+            facingMode: 'user',
+            width: 720,
+            height: 1280
+        });
+
+        camera.start().catch(err => {
+            statusText.innerText = 'Ошибка доступа к камере: ' + err.message;
+        });
+    </script>
+</body>
+</html>
